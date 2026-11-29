@@ -7,15 +7,19 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.webkit.WebView
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,34 +28,70 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.ArrayList
+import java.util.Date
+import java.util.HashMap
+import java.util.HashSet
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Single-screen dashboard for the RoboCar Vision server:
- * live annotated video, summary stats, recognised people, and objects seen.
+ * RoboCar Vision - dark dashboard for the PC vision server.
+ * Live annotated video, summary cards, recognised people, objects, and a live activity feed.
  */
 class MainActivity : Activity() {
 
+    companion object {
+        const val DEFAULT_SERVER = "192.168.1.21:8000"
+        val BG = Color.parseColor("#0B0F19")
+        val CARD = Color.parseColor("#151B2B")
+        val CARD2 = Color.parseColor("#1D2538")
+        val ACCENT = Color.parseColor("#4F8CFF")
+        val GREEN = Color.parseColor("#2ECC71")
+        val RED = Color.parseColor("#FF5A5F")
+        val AMBER = Color.parseColor("#FFB84D")
+        val TEXT = Color.parseColor("#E8ECF4")
+        val MUTED = Color.parseColor("#8A93A6")
+    }
+
     private lateinit var prefs: SharedPreferences
     private val ui = Handler(Looper.getMainLooper())
+
     private lateinit var web: WebView
-    private lateinit var status: TextView
+    private lateinit var videoBox: FrameLayout
+    private lateinit var liveBadge: TextView
+    private lateinit var fpsBadge: TextView
+    private lateinit var banner: TextView
+    private lateinit var subtitle: TextView
     private lateinit var peopleBox: LinearLayout
     private lateinit var objectsBox: LinearLayout
-    private val statViews = LinkedHashMap<String, TextView>()
+    private lateinit var feedBox: LinearLayout
+
+    private val statViews = HashMap<String, TextView>()
     private val thumbs = ConcurrentHashMap<String, Bitmap>()
+    private val events = ArrayList<Pair<String, String>>()
+
     private var loadedServer = ""
     private var polling = false
+    private var videoBig = false
+
+    private var firstLoad = true
+    private var prevVisits: Map<Int, Int> = HashMap()
+    private var prevObjects: Set<String> = HashSet()
+    private var prevOnline = false
 
     private var server: String
-        get() = prefs.getString("server", "192.168.1.100:8000") ?: "192.168.1.100:8000"
+        get() = prefs.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER
         set(v) = prefs.edit().putString("server", v).apply()
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("robocar", Context.MODE_PRIVATE)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
         buildUi()
     }
 
@@ -69,70 +109,195 @@ class MainActivity : Activity() {
         loadedServer = ""
     }
 
-    // ---------- UI ----------
-    private fun text(s: String, size: Float = 14f, bold: Boolean = false, color: Int = Color.parseColor("#222222")) =
-        TextView(this).apply {
-            text = s
-            textSize = size
-            setTextColor(color)
-            if (bold) setTypeface(null, Typeface.BOLD)
-        }
-
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(24), dp(16), dp(24))
-            setBackgroundColor(Color.parseColor("#F5F6F8"))
-        }
-
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(text("RoboCar Vision", 22f, true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        header.addView(Button(this).apply { text = "Server"; setOnClickListener { askServer() } })
-        header.addView(Button(this).apply { text = "Reset"; setOnClickListener { confirmReset() } })
-        root.addView(header)
-
-        status = text("Connecting...", 12f, color = Color.GRAY)
-        root.addView(status)
-
-        web = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)).apply { topMargin = dp(8) }
-        }
-        root.addView(web)
-
-        root.addView(sectionTitle("Summary"))
-        val labels = listOf(
-            "connected" to "Car stream", "fps" to "Processing FPS",
-            "people_total" to "Unique people", "people_in_view" to "People in view now",
-            "visits_total" to "Total visits", "objects_in_view" to "Objects in view now",
-            "object_types" to "Object types seen", "places_visited" to "Distinct places (rough)",
-            "area_m2" to "Area covered (m², needs telemetry)"
-        )
-        for ((key, label) in labels) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(4)) }
-            row.addView(text(label).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
-            val v = text("-", 14f, true)
-            statViews[key] = v
-            row.addView(v)
-            root.addView(row)
-        }
-
-        root.addView(sectionTitle("People (tap to rename)"))
-        peopleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(peopleBox)
-
-        root.addView(sectionTitle("Objects seen in the room"))
-        objectsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(objectsBox)
-
-        setContentView(ScrollView(this).apply { addView(root) })
+    // ---------------------------------------------------------------- helpers
+    private fun rounded(color: Int, radius: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.setColor(color)
+        d.cornerRadius = dp(radius).toFloat()
+        return d
     }
 
-    private fun sectionTitle(s: String) = text(s, 16f, true).apply { setPadding(0, dp(20), 0, dp(6)) }
+    private fun label(s: String, size: Float = 14f, color: Int = TEXT, bold: Boolean = false): TextView {
+        val t = TextView(this)
+        t.text = s
+        t.textSize = size
+        t.setTextColor(color)
+        if (bold) t.setTypeface(null, Typeface.BOLD)
+        return t
+    }
 
-    // ---------- networking ----------
+    private fun card(): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.background = rounded(CARD, 18)
+        c.setPadding(dp(16), dp(14), dp(16), dp(14))
+        return c
+    }
+
+    private fun params(w: Int, h: Int, top: Int = 0, weight: Float = 0f): LinearLayout.LayoutParams {
+        val p = LinearLayout.LayoutParams(w, h, weight)
+        p.topMargin = dp(top)
+        return p
+    }
+
+    private fun sectionTitle(s: String): TextView {
+        val t = label(s, 13f, MUTED, true)
+        t.letterSpacing = 0.08f
+        t.setPadding(dp(4), dp(22), 0, dp(8))
+        return t
+    }
+
+    private fun pill(text: String, color: Int): TextView {
+        val t = label(text, 11f, Color.WHITE, true)
+        t.background = rounded(color, 20)
+        t.setPadding(dp(10), dp(4), dp(10), dp(4))
+        return t
+    }
+
+    // ---------------------------------------------------------------- UI
+    private fun buildUi() {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(16), dp(20), dp(16), dp(32))
+        root.setBackgroundColor(BG)
+
+        // header
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        val titles = LinearLayout(this)
+        titles.orientation = LinearLayout.VERTICAL
+        titles.addView(label("RoboCar Vision", 24f, TEXT, true))
+        subtitle = label("Connecting...", 12f, MUTED)
+        titles.addView(subtitle)
+        header.addView(titles, params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
+        val gear = label("⚙", 22f, TEXT)
+        gear.gravity = Gravity.CENTER
+        gear.background = rounded(CARD, 14)
+        gear.setOnClickListener { showMenu() }
+        header.addView(gear, LinearLayout.LayoutParams(dp(44), dp(44)))
+        root.addView(header)
+
+        // alert banner
+        banner = label("", 14f, Color.WHITE, true)
+        banner.background = rounded(ACCENT, 14)
+        banner.setPadding(dp(16), dp(12), dp(16), dp(12))
+        banner.visibility = View.GONE
+        root.addView(banner, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12))
+
+        // video
+        videoBox = FrameLayout(this)
+        videoBox.background = rounded(Color.BLACK, 18)
+        videoBox.outlineProvider = ViewOutlineProvider.BACKGROUND
+        videoBox.clipToOutline = true
+        web = WebView(this)
+        web.setBackgroundColor(Color.BLACK)
+        videoBox.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val tap = View(this)
+        tap.setOnClickListener { toggleVideoSize() }
+        videoBox.addView(tap, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        liveBadge = pill("● CONNECTING", AMBER)
+        val lp1 = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+        lp1.setMargins(dp(12), dp(12), 0, 0)
+        videoBox.addView(liveBadge, lp1)
+        fpsBadge = pill("- FPS", Color.parseColor("#99000000"))
+        val lp2 = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
+        lp2.setMargins(0, dp(12), dp(12), 0)
+        videoBox.addView(fpsBadge, lp2)
+        root.addView(videoBox, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(230), 14))
+        root.addView(label("Tap the video to make it bigger", 11f, MUTED).apply { gravity = Gravity.CENTER },
+            params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6))
+
+        // summary cards
+        root.addView(sectionTitle("OVERVIEW"))
+        root.addView(statRow(
+            statCard("people_total", "👤", "Unique people"),
+            statCard("visits_total", "🔁", "Total visits")))
+        root.addView(statRow(
+            statCard("objects_in_view", "👁", "Objects in view"),
+            statCard("object_types", "📦", "Object types seen")))
+        root.addView(statRow(
+            statCard("places_visited", "🗺", "Places explored"),
+            statCard("uptime", "⏱", "Running for")))
+
+        // people
+        root.addView(sectionTitle("PEOPLE"))
+        peopleBox = LinearLayout(this)
+        peopleBox.orientation = LinearLayout.VERTICAL
+        root.addView(peopleBox)
+
+        // objects
+        root.addView(sectionTitle("WHAT'S IN THE ROOM"))
+        objectsBox = LinearLayout(this)
+        objectsBox.orientation = LinearLayout.VERTICAL
+        val objCard = card()
+        objCard.addView(objectsBox)
+        root.addView(objCard)
+
+        // activity
+        root.addView(sectionTitle("LIVE ACTIVITY"))
+        feedBox = LinearLayout(this)
+        feedBox.orientation = LinearLayout.VERTICAL
+        val feedCard = card()
+        feedCard.addView(feedBox)
+        root.addView(feedCard)
+        renderFeed()
+
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(BG)
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    private fun statRow(a: View, b: View): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        val pa = params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f)
+        pa.marginEnd = dp(5)
+        val pb = params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f)
+        pb.marginStart = dp(5)
+        row.addView(a, pa)
+        row.addView(b, pb)
+        val rp = params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 10)
+        row.layoutParams = rp
+        return row
+    }
+
+    private fun statCard(key: String, icon: String, name: String): LinearLayout {
+        val c = card()
+        c.addView(label(icon, 20f))
+        val v = label("-", 28f, TEXT, true)
+        statViews[key] = v
+        c.addView(v, params(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 4))
+        c.addView(label(name, 12f, MUTED))
+        return c
+    }
+
+    private fun toggleVideoSize() {
+        videoBig = !videoBig
+        val p = videoBox.layoutParams
+        p.height = if (videoBig) dp(380) else dp(230)
+        videoBox.layoutParams = p
+    }
+
+    private fun setStatus(online: Boolean, serverReachable: Boolean) {
+        val text: String
+        val color: Int
+        if (!serverReachable) {
+            text = "● SERVER OFFLINE"; color = RED
+            subtitle.text = "Can't reach $server"
+        } else if (online) {
+            text = "● LIVE"; color = GREEN
+            subtitle.text = "Connected to $server"
+        } else {
+            text = "● CAR OFFLINE"; color = AMBER
+            subtitle.text = "Server OK, waiting for the car's video"
+        }
+        liveBadge.text = text
+        liveBadge.background = rounded(color, 20)
+    }
+
+    // ---------------------------------------------------------------- networking
     private fun http(method: String, path: String, body: String? = null): ByteArray {
         val c = URL("http://$server$path").openConnection() as HttpURLConnection
         c.requestMethod = method
@@ -165,58 +330,211 @@ class MainActivity : Activity() {
                     val p = people.getJSONObject(i)
                     val key = "${p.getInt("id")}_${p.getInt("thumb_v")}"
                     if (!thumbs.containsKey(key)) {
-                        val b = http("GET", "/api/people/${p.getInt("id")}/thumb")
-                        BitmapFactory.decodeByteArray(b, 0, b.size)?.let { thumbs[key] = it }
+                        try {
+                            val b = http("GET", "/api/people/${p.getInt("id")}/thumb")
+                            val bmp = BitmapFactory.decodeByteArray(b, 0, b.size)
+                            if (bmp != null) thumbs[key] = bmp
+                        } catch (e: Exception) {
+                            // no thumbnail yet
+                        }
                     }
                 }
                 runOnUiThread { render(stats, people, objs) }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Can't reach server at $server (${e.message})" }
+                runOnUiThread { setStatus(false, false) }
             }
         }.start()
         ui.postDelayed({ poll() }, 2000)
     }
 
-    // ---------- rendering ----------
-    private fun render(stats: JSONObject, people: JSONArray, objs: JSONArray) {
-        status.text = "Server: $server"
-        statViews["connected"]?.text = if (stats.getBoolean("connected")) "online" else "car offline"
-        for ((key, view) in statViews) {
-            if (key != "connected" && stats.has(key)) view.text = stats.get(key).toString()
-        }
+    // ---------------------------------------------------------------- rendering
+    private fun uptimeText(sec: Long): String {
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
+        return if (h > 0) "${h}h ${m}m" else "${m}m ${sec % 60}s"
+    }
 
+    private fun render(stats: JSONObject, people: JSONArray, objs: JSONArray) {
+        val online = stats.optBoolean("connected", false)
+        setStatus(online, true)
+        fpsBadge.text = String.format(Locale.US, "%.1f FPS", stats.optDouble("fps", 0.0))
+
+        statViews["people_total"]?.text = stats.optInt("people_total").toString()
+        statViews["visits_total"]?.text = stats.optInt("visits_total").toString()
+        statViews["objects_in_view"]?.text = stats.optInt("objects_in_view").toString()
+        statViews["object_types"]?.text = stats.optInt("object_types").toString()
+        statViews["places_visited"]?.text = stats.optInt("places_visited").toString()
+        statViews["uptime"]?.text = uptimeText(stats.optLong("uptime_s"))
+
+        detectEvents(online, people, objs)
+        renderPeople(people)
+        renderObjects(objs)
+    }
+
+    private fun emojiFor(name: String): String = when (name) {
+        "person" -> "🧍"
+        "chair" -> "🪑"
+        "couch" -> "🛋"
+        "bed" -> "🛏"
+        "tv" -> "📺"
+        "laptop" -> "💻"
+        "cell phone" -> "📱"
+        "bottle" -> "🧴"
+        "cup" -> "☕"
+        "book" -> "📖"
+        "keyboard" -> "⌨"
+        "mouse" -> "🖱"
+        "backpack" -> "🎒"
+        "potted plant" -> "🪴"
+        "clock" -> "🕒"
+        "cat" -> "🐱"
+        "dog" -> "🐶"
+        else -> "📦"
+    }
+
+    private fun renderObjects(objs: JSONArray) {
+        objectsBox.removeAllViews()
+        if (objs.length() == 0) {
+            objectsBox.addView(label("Nothing detected yet. Drive the car around!", 13f, MUTED))
+            return
+        }
+        var max = 1
+        for (i in 0 until objs.length()) max = Math.max(max, objs.getJSONObject(i).getInt("max_in_view"))
+        for (i in 0 until objs.length()) {
+            val o = objs.getJSONObject(i)
+            val n = o.getInt("max_in_view")
+            val name = o.getString("name")
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.setPadding(0, dp(6), 0, dp(6))
+            val top = LinearLayout(this)
+            top.orientation = LinearLayout.HORIZONTAL
+            top.addView(label("${emojiFor(name)}  $name", 14f, TEXT),
+                params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
+            top.addView(label("×$n", 14f, ACCENT, true))
+            row.addView(top)
+            val track = FrameLayout(this)
+            track.background = rounded(CARD2, 4)
+            val fill = View(this)
+            fill.background = rounded(ACCENT, 4)
+            val share = n.toFloat() / max.toFloat()
+            track.addView(fill, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+            track.post {
+                val lp = fill.layoutParams
+                lp.width = Math.max(dp(8), (track.width * share).toInt())
+                fill.layoutParams = lp
+            }
+            row.addView(track, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(6), 4))
+            objectsBox.addView(row)
+        }
+    }
+
+    private fun renderPeople(people: JSONArray) {
         peopleBox.removeAllViews()
-        if (people.length() == 0) peopleBox.addView(text("No faces seen yet", 13f, color = Color.GRAY))
+        if (people.length() == 0) {
+            val c = card()
+            c.addView(label("No faces seen yet. Show a face to the car's camera.", 13f, MUTED))
+            peopleBox.addView(c)
+            return
+        }
         for (i in 0 until people.length()) {
             val p = people.getJSONObject(i)
             val id = p.getInt("id")
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, dp(6))
-                setOnClickListener { askName(id, p.getString("name")) }
-            }
-            val img = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                thumbs["${id}_${p.getInt("thumb_v")}"]?.let { setImageBitmap(it) }
-            }
-            row.addView(img)
-            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-            info.addView(text(p.getString("name"), 15f, true))
-            val v = p.getInt("visits")
-            info.addView(text("$v visit${if (v == 1) "" else "s"} · last seen ${ago(p.getDouble("last_seen"))}", 12f, color = Color.GRAY))
-            row.addView(info)
-            peopleBox.addView(row)
-        }
+            val name = p.getString("name")
+            val visits = p.getInt("visits")
+            val lastSeen = p.getDouble("last_seen")
+            val inView = (System.currentTimeMillis() / 1000.0 - lastSeen) < 5
 
-        objectsBox.removeAllViews()
-        if (objs.length() == 0) objectsBox.addView(text("Nothing detected yet", 13f, color = Color.GRAY))
-        for (i in 0 until objs.length()) {
-            val o = objs.getJSONObject(i)
-            objectsBox.addView(text("${o.getString("name")}  ×${o.getInt("max_in_view")} (max at once)", 14f).apply {
-                setPadding(0, dp(3), 0, dp(3))
-            })
+            val row = card()
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setOnClickListener { askName(id, name) }
+
+            val img = ImageView(this)
+            img.scaleType = ImageView.ScaleType.CENTER_CROP
+            img.background = rounded(CARD2, 32)
+            img.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            img.clipToOutline = true
+            val bmp = thumbs["${id}_${p.getInt("thumb_v")}"]
+            if (bmp != null) img.setImageBitmap(bmp)
+            row.addView(img, LinearLayout.LayoutParams(dp(64), dp(64)))
+
+            val info = LinearLayout(this)
+            info.orientation = LinearLayout.VERTICAL
+            info.setPadding(dp(14), 0, 0, 0)
+            info.addView(label(name, 16f, TEXT, true))
+            val v = if (visits == 1) "1 visit" else "$visits visits"
+            info.addView(label("$v · last seen ${ago(lastSeen)}", 12f, MUTED))
+            row.addView(info, params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
+
+            if (inView) row.addView(pill("IN VIEW", GREEN))
+            peopleBox.addView(row, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (i == 0) 0 else 8))
+        }
+    }
+
+    // ---------------------------------------------------------------- activity feed
+    private fun detectEvents(online: Boolean, people: JSONArray, objs: JSONArray) {
+        val nowVisits = HashMap<Int, Int>()
+        val names = HashMap<Int, String>()
+        for (i in 0 until people.length()) {
+            val p = people.getJSONObject(i)
+            nowVisits[p.getInt("id")] = p.getInt("visits")
+            names[p.getInt("id")] = p.getString("name")
+        }
+        val nowObjects = HashSet<String>()
+        for (i in 0 until objs.length()) nowObjects.add(objs.getJSONObject(i).getString("name"))
+
+        if (!firstLoad) {
+            for ((id, v) in nowVisits) {
+                val old = prevVisits[id]
+                if (old == null) addEvent("🆕 New person: ${names[id]}", true)
+                else if (v > old) addEvent("👋 ${names[id]} is back (visit $v)", true)
+            }
+            for (n in nowObjects) {
+                if (!prevObjects.contains(n)) addEvent("${emojiFor(n)} New object: $n", false)
+            }
+            if (online != prevOnline) {
+                addEvent(if (online) "🟢 Car video connected" else "🔴 Car video lost", false)
+            }
+        }
+        prevVisits = nowVisits
+        prevObjects = nowObjects
+        prevOnline = online
+        firstLoad = false
+    }
+
+    private fun addEvent(text: String, showBanner: Boolean) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        events.add(0, Pair(time, text))
+        while (events.size > 10) events.removeAt(events.size - 1)
+        renderFeed()
+        if (showBanner) {
+            banner.text = text
+            banner.visibility = View.VISIBLE
+            ui.removeCallbacks(hideBanner)
+            ui.postDelayed(hideBanner, 4000)
+        }
+    }
+
+    private val hideBanner = Runnable { banner.visibility = View.GONE }
+
+    private fun renderFeed() {
+        feedBox.removeAllViews()
+        if (events.isEmpty()) {
+            feedBox.addView(label("New faces and objects will show up here as they appear.", 13f, MUTED))
+            return
+        }
+        for (e in events) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.setPadding(0, dp(4), 0, dp(4))
+            row.addView(label(e.first, 12f, MUTED), LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(label(e.second, 13f, TEXT), params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
+            feedBox.addView(row)
         }
     }
 
@@ -231,31 +549,47 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- dialogs ----------
+    // ---------------------------------------------------------------- dialogs
+    private fun showMenu() {
+        val items = arrayOf("Change server address", "Erase all saved faces and data")
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setItems(items) { _, which ->
+                if (which == 0) askServer() else confirmReset()
+            }
+            .show()
+    }
+
     private fun askServer() {
-        val input = EditText(this).apply { setText(server); hint = "192.168.1.100:8000" }
+        val input = EditText(this)
+        input.setText(server)
+        input.hint = DEFAULT_SERVER
         AlertDialog.Builder(this)
             .setTitle("Server address (PC running the server)")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                server = input.text.toString().trim().removePrefix("http://").trimEnd('/')
-                loadStream()
+                val v = input.text.toString().trim().removePrefix("http://").trimEnd('/')
+                if (v.isNotEmpty()) {
+                    server = v
+                    loadStream()
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun askName(id: Int, current: String) {
-        val input = EditText(this).apply { setText(current) }
+        val input = EditText(this)
+        input.setText(current)
         AlertDialog.Builder(this)
             .setTitle("Name this person")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val body = JSONObject().put("name", input.text.toString()).toString()
-                Thread { try { http("POST", "/api/people/$id/name", body) } catch (_: Exception) {} }.start()
+                Thread { try { http("POST", "/api/people/$id/name", body) } catch (e: Exception) { } }.start()
             }
             .setNeutralButton("Forget this face") { _, _ ->
-                Thread { try { http("DELETE", "/api/people/$id") } catch (_: Exception) {} }.start()
+                Thread { try { http("DELETE", "/api/people/$id") } catch (e: Exception) { } }.start()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -266,7 +600,7 @@ class MainActivity : Activity() {
             .setTitle("Erase everything?")
             .setMessage("Deletes all stored faces, visit counts, objects and coverage on the server.")
             .setPositiveButton("Erase") { _, _ ->
-                Thread { try { http("POST", "/api/reset") } catch (_: Exception) {} }.start()
+                Thread { try { http("POST", "/api/reset") } catch (e: Exception) { } }.start()
             }
             .setNegativeButton("Cancel", null)
             .show()
