@@ -44,9 +44,13 @@ class MainActivity : Activity() {
 
     companion object {
         const val DEFAULT_SERVER = "192.168.1.21:8000"
-        val BG = Color.parseColor("#0B0F19")
-        val CARD = Color.parseColor("#151B2B")
-        val CARD2 = Color.parseColor("#1D2538")
+        val BG = Color.parseColor("#090D16")
+        val CARD = Color.parseColor("#131A2A")
+        val CARD2 = Color.parseColor("#1B2438")
+        val LINE = Color.parseColor("#232C42")
+        val PURPLE = Color.parseColor("#A78BFA")
+        val CYAN = Color.parseColor("#22D3EE")
+        val PINK = Color.parseColor("#F472B6")
         val ACCENT = Color.parseColor("#4F8CFF")
         val GREEN = Color.parseColor("#2ECC71")
         val RED = Color.parseColor("#FF5A5F")
@@ -110,10 +114,18 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- helpers
-    private fun rounded(color: Int, radius: Int): GradientDrawable {
+    private fun rounded(color: Int, radius: Int, stroke: Int = 0): GradientDrawable {
         val d = GradientDrawable()
         d.setColor(color)
         d.cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) d.setStroke(dp(1), stroke)
+        return d
+    }
+
+    private fun circle(color: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.OVAL
+        d.setColor(color)
         return d
     }
 
@@ -129,7 +141,7 @@ class MainActivity : Activity() {
     private fun card(): LinearLayout {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
-        c.background = rounded(CARD, 18)
+        c.background = rounded(CARD, 18, LINE)
         c.setPadding(dp(16), dp(14), dp(16), dp(14))
         return c
     }
@@ -140,11 +152,19 @@ class MainActivity : Activity() {
         return p
     }
 
-    private fun sectionTitle(s: String): TextView {
-        val t = label(s, 13f, MUTED, true)
-        t.letterSpacing = 0.08f
-        t.setPadding(dp(4), dp(22), 0, dp(8))
-        return t
+    private fun sectionTitle(s: String): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(2), dp(24), 0, dp(10))
+        val bar = View(this)
+        bar.background = rounded(ACCENT, 2)
+        row.addView(bar, LinearLayout.LayoutParams(dp(4), dp(16)))
+        val t = label(s, 13f, TEXT, true)
+        t.letterSpacing = 0.1f
+        t.setPadding(dp(10), 0, 0, 0)
+        row.addView(t)
+        return row
     }
 
     private fun pill(text: String, color: Int): TextView {
@@ -161,22 +181,34 @@ class MainActivity : Activity() {
         root.setPadding(dp(16), dp(20), dp(16), dp(32))
         root.setBackgroundColor(BG)
 
-        // header
-        val header = LinearLayout(this)
-        header.orientation = LinearLayout.HORIZONTAL
-        header.gravity = Gravity.CENTER_VERTICAL
+        // hero header
+        val hero = LinearLayout(this)
+        hero.orientation = LinearLayout.HORIZONTAL
+        hero.gravity = Gravity.CENTER_VERTICAL
+        val heroBg = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#1D3FA8"), Color.parseColor("#6D28D9"))
+        )
+        heroBg.cornerRadius = dp(22).toFloat()
+        hero.background = heroBg
+        hero.setPadding(dp(16), dp(16), dp(14), dp(16))
+        val logo = label("\uD83E\uDD16", 26f)
+        logo.gravity = Gravity.CENTER
+        logo.background = circle(Color.parseColor("#33FFFFFF"))
+        hero.addView(logo, LinearLayout.LayoutParams(dp(50), dp(50)))
         val titles = LinearLayout(this)
         titles.orientation = LinearLayout.VERTICAL
-        titles.addView(label("RoboCar Vision", 24f, TEXT, true))
-        subtitle = label("Connecting...", 12f, MUTED)
+        titles.setPadding(dp(14), 0, 0, 0)
+        titles.addView(label("Dodge Bot", 23f, Color.WHITE, true))
+        subtitle = label("Connecting...", 12f, Color.parseColor("#CFE0FF"))
         titles.addView(subtitle)
-        header.addView(titles, params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
-        val gear = label("⚙", 22f, TEXT)
+        hero.addView(titles, params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
+        val gear = label("\u2699", 20f, Color.WHITE)
         gear.gravity = Gravity.CENTER
-        gear.background = rounded(CARD, 14)
+        gear.background = circle(Color.parseColor("#33FFFFFF"))
         gear.setOnClickListener { showMenu() }
-        header.addView(gear, LinearLayout.LayoutParams(dp(44), dp(44)))
-        root.addView(header)
+        hero.addView(gear, LinearLayout.LayoutParams(dp(42), dp(42)))
+        root.addView(hero)
 
         // alert banner
         banner = label("", 14f, Color.WHITE, true)
@@ -187,7 +219,7 @@ class MainActivity : Activity() {
 
         // video
         videoBox = FrameLayout(this)
-        videoBox.background = rounded(Color.BLACK, 18)
+        videoBox.background = rounded(Color.BLACK, 18, LINE)
         videoBox.outlineProvider = ViewOutlineProvider.BACKGROUND
         videoBox.clipToOutline = true
         web = WebView(this)
@@ -211,14 +243,14 @@ class MainActivity : Activity() {
         // summary cards
         root.addView(sectionTitle("OVERVIEW"))
         root.addView(statRow(
-            statCard("people_total", "👤", "Unique people"),
-            statCard("visits_total", "🔁", "Total visits")))
+            statCard("people_total", "👤", "Unique people", ACCENT),
+            statCard("visits_total", "🔁", "Total visits", PURPLE)))
         root.addView(statRow(
-            statCard("objects_in_view", "👁", "Objects in view"),
-            statCard("object_types", "📦", "Object types seen")))
+            statCard("objects_in_view", "👁", "Objects in view", GREEN),
+            statCard("object_types", "📦", "Object types seen", AMBER)))
         root.addView(statRow(
-            statCard("places_visited", "🗺", "Places explored"),
-            statCard("uptime", "⏱", "Running for")))
+            statCard("places_visited", "🗺", "Places explored", CYAN),
+            statCard("uptime", "⏱", "Running for", PINK)))
 
         // people
         root.addView(sectionTitle("PEOPLE"))
@@ -243,6 +275,10 @@ class MainActivity : Activity() {
         root.addView(feedCard)
         renderFeed()
 
+        val footer = label("Dodge Bot \u00B7 autonomous vision car", 11f, MUTED)
+        footer.gravity = Gravity.CENTER
+        root.addView(footer, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 28))
+
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(BG)
         scroll.addView(root)
@@ -263,12 +299,15 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun statCard(key: String, icon: String, name: String): LinearLayout {
+    private fun statCard(key: String, icon: String, name: String, tint: Int): LinearLayout {
         val c = card()
-        c.addView(label(icon, 20f))
+        val badge = label(icon, 16f)
+        badge.gravity = Gravity.CENTER
+        badge.background = circle((tint and 0x00FFFFFF) or 0x33000000)
+        c.addView(badge, LinearLayout.LayoutParams(dp(36), dp(36)))
         val v = label("-", 28f, TEXT, true)
         statViews[key] = v
-        c.addView(v, params(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 4))
+        c.addView(v, params(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8))
         c.addView(label(name, 12f, MUTED))
         return c
     }
@@ -416,7 +455,9 @@ class MainActivity : Activity() {
             val track = FrameLayout(this)
             track.background = rounded(CARD2, 4)
             val fill = View(this)
-            fill.background = rounded(ACCENT, 4)
+            val fillBg = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(ACCENT, PURPLE))
+            fillBg.cornerRadius = dp(4).toFloat()
+            fill.background = fillBg
             val share = n.toFloat() / max.toFloat()
             track.addView(fill, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
             track.post {
@@ -450,9 +491,16 @@ class MainActivity : Activity() {
             row.gravity = Gravity.CENTER_VERTICAL
             row.setOnClickListener { askName(id, name) }
 
+            val ring = FrameLayout(this)
+            val ringBg = GradientDrawable()
+            ringBg.shape = GradientDrawable.OVAL
+            ringBg.setColor(Color.TRANSPARENT)
+            ringBg.setStroke(dp(2), if (inView) GREEN else LINE)
+            ring.background = ringBg
+            ring.setPadding(dp(4), dp(4), dp(4), dp(4))
             val img = ImageView(this)
             img.scaleType = ImageView.ScaleType.CENTER_CROP
-            img.background = rounded(CARD2, 32)
+            img.background = circle(CARD2)
             img.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setOval(0, 0, view.width, view.height)
@@ -461,7 +509,8 @@ class MainActivity : Activity() {
             img.clipToOutline = true
             val bmp = thumbs["${id}_${p.getInt("thumb_v")}"]
             if (bmp != null) img.setImageBitmap(bmp)
-            row.addView(img, LinearLayout.LayoutParams(dp(64), dp(64)))
+            ring.addView(img, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            row.addView(ring, LinearLayout.LayoutParams(dp(72), dp(72)))
 
             val info = LinearLayout(this)
             info.orientation = LinearLayout.VERTICAL
@@ -532,7 +581,15 @@ class MainActivity : Activity() {
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
             row.setPadding(0, dp(4), 0, dp(4))
-            row.addView(label(e.first, 12f, MUTED), LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val dotColor = if (e.second.startsWith("\uD83C\uDD95") || e.second.startsWith("\uD83D\uDC4B")) GREEN
+                else if (e.second.startsWith("\uD83D\uDD34")) RED else ACCENT
+            val dot = View(this)
+            dot.background = circle(dotColor)
+            val dotLp = LinearLayout.LayoutParams(dp(8), dp(8))
+            dotLp.topMargin = dp(5)
+            dotLp.marginEnd = dp(10)
+            row.addView(dot, dotLp)
+            row.addView(label(e.first, 12f, MUTED), LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT))
             row.addView(label(e.second, 13f, TEXT), params(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f))
             feedBox.addView(row)
         }
