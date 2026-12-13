@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -240,6 +241,10 @@ class MainActivity : Activity() {
         root.addView(label("Tap the video to make it bigger", 11f, MUTED).apply { gravity = Gravity.CENTER },
             params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6))
 
+        // car controls
+        root.addView(sectionTitle("DRIVE"))
+        root.addView(buildControls())
+
         // summary cards
         root.addView(sectionTitle("OVERVIEW"))
         root.addView(statRow(
@@ -283,6 +288,65 @@ class MainActivity : Activity() {
         scroll.setBackgroundColor(BG)
         scroll.addView(root)
         setContentView(scroll)
+    }
+
+    // ---------------------------------------------------------------- car controls
+    private fun sendCar(cmd: String) {
+        val path = "/api/car?cmd=$cmd"
+        Thread { try { http("GET", path) } catch (e: Exception) { } }.start()
+    }
+
+    private fun ctrlButton(text: String, color: Int, cmd: String, hold: Boolean): TextView {
+        val b = label(text, 15f, Color.WHITE, true)
+        b.gravity = Gravity.CENTER
+        b.background = rounded(color, 14)
+        var repeater: Runnable? = null
+        b.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent.requestDisallowInterceptTouchEvent(true)
+                    v.alpha = 0.6f
+                    sendCar(cmd)
+                    if (hold) {
+                        val r = object : Runnable {
+                            override fun run() { sendCar(cmd); ui.postDelayed(this, 300) }
+                        }
+                        repeater = r
+                        ui.postDelayed(r, 300)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.alpha = 1f
+                    repeater?.let { ui.removeCallbacks(it) }
+                    repeater = null
+                    if (hold) sendCar("S")
+                }
+            }
+            true
+        }
+        return b
+    }
+
+    private fun buildControls(): LinearLayout {
+        val c = card()
+        fun row(vararg v: View?): LinearLayout {
+            val r = LinearLayout(this)
+            r.orientation = LinearLayout.HORIZONTAL
+            for (x in v) {
+                val w = x ?: View(this)
+                r.addView(w, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            return r
+        }
+        c.addView(row(null, ctrlButton("▲ FORWARD", ACCENT, "F", true), null))
+        c.addView(row(ctrlButton("◀ LEFT", ACCENT, "A", true), ctrlButton("■ STOP", RED, "S", false), ctrlButton("RIGHT ▶", ACCENT, "D", true)))
+        c.addView(row(null, ctrlButton("▼ BACK", ACCENT, "B", true), null))
+        val pat = ctrlButton("▶ PATROL  (auto square loop)", AMBER, "P", false)
+        pat.setTextColor(Color.BLACK)
+        c.addView(pat, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), 8))
+        c.addView(label("Hold a button to move. STOP or any button ends patrol.", 11f, MUTED).apply { gravity = Gravity.CENTER },
+            params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8))
+        return c
     }
 
     private fun statRow(a: View, b: View): LinearLayout {
