@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -344,6 +345,42 @@ class MainActivity : Activity() {
         val pat = ctrlButton("▶ PATROL  (auto square loop)", AMBER, "P", false)
         pat.setTextColor(Color.BLACK)
         c.addView(pat, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), 8))
+        c.addView(label("SERVO  (camera / arm)", 12f, MUTED, true),
+            params(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 14))
+        val angText = label("90°", 16f, TEXT, true)
+        val bar = SeekBar(this)
+        bar.max = 180
+        bar.progress = 90
+        var lastSentAngle = -1
+        var lastSentAt = 0L
+        fun sendAngle(a: Int, force: Boolean) {
+            val now = System.currentTimeMillis()
+            if (a == lastSentAngle || (!force && now - lastSentAt < 80)) return
+            lastSentAngle = a
+            lastSentAt = now
+            Thread { try { http("GET", "/api/car?angle=$a") } catch (e: Exception) { } }.start()
+        }
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                angText.text = "$p°"
+                if (fromUser) sendAngle(p, false)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {
+                sb.parent.requestDisallowInterceptTouchEvent(true)
+            }
+            override fun onStopTrackingTouch(sb: SeekBar) { sendAngle(sb.progress, true) }
+        })
+        val sRow = LinearLayout(this)
+        sRow.orientation = LinearLayout.HORIZONTAL
+        sRow.gravity = Gravity.CENTER_VERTICAL
+        sRow.addView(bar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        sRow.addView(angText, LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT))
+        c.addView(sRow, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 4))
+        val centerBtn = label("CENTER SERVO", 13f, Color.WHITE, true)
+        centerBtn.gravity = Gravity.CENTER
+        centerBtn.background = rounded(PURPLE, 14)
+        centerBtn.setOnClickListener { bar.progress = 90; sendAngle(90, true) }
+        c.addView(centerBtn, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 8))
         c.addView(label("Hold a button to move. STOP or any button ends patrol.", 11f, MUTED).apply { gravity = Gravity.CENTER },
             params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8))
         return c
